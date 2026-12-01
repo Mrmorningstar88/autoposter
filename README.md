@@ -39,6 +39,22 @@ The workflow runs at :07/:27/:47 every hour while forex trades; a run with no sl
 (`slots.py relay`, standard library, seconds) and stops if nothing new arrived. Source posts older than 2 hours are not relayed.
 Run it by hand: Actions → Post charts to Telegram → mode `relay`.
 
+## VIP posts (`"vip": true`, Gênio do Forex | VIP)
+
+On top of the relayed signals (`vip.py`, run on every relay pass), Brazil time, Monday–Friday:
+
+| When | Post |
+|------|------|
+| as it happens | result of every relayed signal: TP1 (half closed, stop to entry), then TP2, zero or stop, with the money line |
+| 08:30 | Plano do dia: gold 4H by Arut's method (wick levels, zones, channel, log-Fibonacci, time cycle, two scenarios with invalidation) + today's high-impact news (ForexFactory feed) |
+| 12:00 Tue, Thu | short lesson (risk, lot size, how to open a signal at FxPro…), rotating |
+| 18:00 | Resultado do dia: every signal closed since the last summary, total in $ and % |
+| 19:30 Fri | Resultado da semana |
+
+Money: every signal followed with 1% risk ($10 on a $1,000 account), half closed at TP1 with the stop moved to the entry,
+half at TP2 or at zero. A limit entry not filled within a day counts as nothing. Results come from market candles, no AI.
+Signals relayed before the VIP posts started get no result post. Remove `"vip": true` to stop these posts.
+
 ## Public repo
 
 The repo is public (free Actions minutes). Private values live in secrets and `channels.json` refers to them as `"$NAME"`:

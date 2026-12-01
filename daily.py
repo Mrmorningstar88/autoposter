@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 import requests
 import scrape as S
 import slots
+import vip
 
 TZ = S.TZ
 C = S.CLEAN
@@ -1796,7 +1797,7 @@ def relay_update_text(text):
 
 
 def send_text(ch, text, live):
-    text = utf16_cut(visible(text), 4096)
+    text = utf16_cut(visible(text + (f"\n\n{ch['footer']}" if ch.get("footer") else "")), 4096)
     if not live:
         print(f"  [dry-run] text → {ch['chat']}\n{text if SHOW else '(text hidden in public logs)'}\n"); return {"ok": True, "result": {"message_id": 0}}
     j = tg_formatted(ch, "sendMessage", lambda fmt: ({"chat_id": ch["chat"], "text": h, "parse_mode": "HTML"}
@@ -1870,8 +1871,12 @@ def relay(live):
                 if j.get("ok") or j.get("duplicate"):
                     done[key] = now
                     sent.append(f"{s['name']} {s['side']} {s['entry']:g}")
-                    if item and live and j.get("ok"):
-                        rec = dict(item[2]["signal"], msg_id=j.get("result", {}).get("message_id"), src_id=s["id"])
+                    if live and j.get("ok"):                  # every relayed signal is followed to its result (VIP results)
+                        rec = (dict(item[2]["signal"]) if item else
+                               dict(key=S.setup_key(s["name"], s), name=s["name"], tf=tf_for(s["name"]), side=s["side"],
+                                    entry=s["entry"], sl=s["sl"], tp1=s["tp1"], tp2=s["tp2"], at_market=bool(s.get("at_market", True)),
+                                    ts=now, origin="source", followed=False, basis=basis if s["name"] == "XAUUSD" else 0.0))
+                        rec.update(msg_id=j.get("result", {}).get("message_id"), src_id=s["id"])
                         cd["signals"] = [x for x in cd.get("signals", []) if now - x["ts"] < 7 * 86400] + [rec]
                 time.sleep(1)
             for r in sorted(od.get("src_raw", []), key=lambda r: r["ts"]):
@@ -1888,6 +1893,12 @@ def relay(live):
                         sent.append("update: " + txt.splitlines()[0][:60])
                 else:
                     print(f"  · source post {r['id']} is not a trade update (or AI is off): not relayed")
+            if rc.get("vip"):                                 # results, day/week summary, morning plan, lessons
+                try:
+                    vip.run(rc, cd, live, outcome, result_card, send_photo, send_album, send_text, basis)
+                except Exception as e:
+                    print(f"  ! vip posts failed: {e}")
+                    S.FAILURES.append(f"vip {rc['chat']}")
             if live:
                 for k in [k for k, t in done.items() if now - t > 4 * 86400]:
                     del done[k]

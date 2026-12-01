@@ -21,12 +21,14 @@
   {
     "chat": -1003874360802,
     "mode": "relay",
-    "brand": "",
+    "vip": true,
+    "brand": "Gabriel Santos",
+    "handle": "",
     "lang": "pt",
     "markets": null,
     "dm": "",
     "signal_source": "AFX",
-    "footer": "",
+    "footer": "— Gabriel Santos",
     "quiet_hours": [],
     "token_env": "TG_BOT_TOKEN",
     "enabled": true
