@@ -4,11 +4,12 @@ Extra posts for VIP relay channels (channels.json "vip": true), on top of the re
   every pass   result of each relayed signal as soon as it closes: TP1 (stop to entry), TP2, stop, or exit at zero
   08:30        plano do dia: gold 4H by Arut's method (wick levels, zones, channel, log-Fibonacci, time cycle,
                two scenarios with an invalidation level) + today's high-impact economic calendar
-  18:00        resultado do dia: every signal closed today, what it made, total in $ and % of the account
+  18:00        resultado do dia: every signal closed today, what it made, total in % of the account
   Fri 19:30    resultado da semana (after the forex close)
   Tue, Thu 12:00  short lesson (risk, lot size, how to follow a signal)
 
-Money is counted the way the signals are meant to be followed: 1% of the account risked per signal ($10 on $1,000),
+Results are counted in % of the account (Arut 2026-12-01: percent only, never dollars), the way the signals are meant
+to be followed: 1% of the account risked per signal,
 half closed at TP1 with the stop moved to the entry, the other half at TP2 or at zero. A limit entry that never fills
 counts as nothing. Every number comes from market candles (Yahoo), the same check as the result cards: no AI, no
 guesses. Called by daily.relay() on every relay pass (every 2 minutes while the watch run is on).
@@ -21,7 +22,7 @@ from datetime import datetime, timedelta
 import scrape as S
 
 TZ = S.TZ
-ACCOUNT, RISK = 1000.0, 0.01                         # example account and risk per signal used for the money lines
+ACCOUNT, RISK = 100.0, 0.01                          # account as 100% and risk per signal: every result is in % of the account
 CHECK_EVERY = 8 * 60                                 # an open signal is re-checked against the market at most this often
 KEEP_DAYS = 60                                       # closed results kept for the weekly and later summaries
 WINDOW_MIN = 90                                      # a scheduled post can still be caught up this long after its time
@@ -141,7 +142,7 @@ def track(rc, cd, live, outcome, result_card, send_photo, send_text, hour):
 # ------------------------------------------------------------------ copy (Portuguese, conversion-first)
 # Rules (Arut 2026-12-01, from Copywriting Secrets, $100M Leads, Sell Like Crazy, Expert Secrets): the first line is a hook
 # that stops the scroll (a number, a result, curiosity) and every hook stands on a real number from the candles; then
-# problem → agitate → solution; proof in dollars on a $1,000 account and what the same signal makes on $5,000 and $10,000;
+# problem → agitate → solution; proof in % of the account (never dollars, Arut 2026-12-01);
 # losses shown openly (trust sells); every post ends with ONE call to action that turns a reader into a trader.
 NOTE = "⚠️ Não é recomendação de investimento."
 
@@ -153,12 +154,13 @@ def pick(cd, key, options):
     return options[i]
 
 
-def usd(r, acc=ACCOUNT):
-    return money(r * acc * RISK)
+def usd(r):
+    """Result of r risk units in % of the account (the name stays for the callers; no dollars anywhere)."""
+    return pct(r * RISK * 100)
 
 
 def ladder(r):
-    return f"📊 Mesmo sinal, risco de 1%: $1.000 → {usd(r)} · $5.000 → {usd(r, 5000)} · $10.000 → {usd(r, 10000)}"
+    return f"📊 Resultado na conta: {usd(r)} · risco de 1% por sinal"
 
 
 def cta(rc, cd, kind):
@@ -190,13 +192,13 @@ def record(cd):
     w = sum(1 for x in rows if x["r"] > 0)
     tot = sum(x["r"] for x in rows)
     since = datetime.fromtimestamp(cd.get("vip_since", rows[0]["ts"]), TZ)
-    return (f"📒 Histórico aberto desde {since:%d/%m}: {len(rows)} operações, {w} no lucro ({w / len(rows) * 100:.0f}%), "
-            f"total {usd(tot)} em $1.000. Todas aqui no canal, inclusive os stops.")
+    return (f"📒 Histórico aberto desde {since:%d/%m}: {len(rows)} operaç{'ão' if len(rows) == 1 else 'ões'}, {w} no lucro ({w / len(rows) * 100:.0f}%), "
+            f"total {usd(tot)} na conta. Todas aqui no canal, inclusive os stops.")
 
 
 def money_line(sig, status):
     r = r_multiple(sig, status)
-    return f"💰 Conta de $1.000, risco de 1%: {usd(r)} ({pct(r * RISK * 100)})"
+    return f"💰 Na conta, risco de 1%: {usd(r)}"
 
 
 def tp1_text(sig, rc=None, cd=None):
@@ -218,9 +220,9 @@ def final_text(sig, status, rc=None, cd=None):
     name, side = S.pname(sig["name"]), S.side_word(sig["side"])
     r = r_multiple(sig, status)
     if status == "TP2":
-        hook = pick(cd, "tp2", [f"🎯 ALVO FINAL! {name} {side} pagou {usd(r)} numa conta de $1.000",
+        hook = pick(cd, "tp2", [f"🎯 ALVO FINAL! {name} {side} pagou {usd(r)} na conta",
                                 f"🔥 {name}: TP1 + TP2 batidos. Operação completa no verde ({held(sig)})",
-                                f"💰 {usd(r)} com UM sinal: {name} foi até o alvo final"])
+                                f"💰 {usd(r)} na conta com UM sinal: {name} foi até o alvo final"])
         body = ["Isso não é sorte, é gestão: 1% de risco, metade no TP1, stop na entrada, metade no TP2."]
         kind = "win"
     elif status == "BE":
@@ -229,10 +231,10 @@ def final_text(sig, status, rc=None, cd=None):
         body = ["O stop já estava na entrada: o mercado virou e a conta não perdeu nada. É assim que o VIP protege o seu dinheiro."]
         kind = "win"
     else:
-        hook = pick(cd, "sl", [f"❌ Stop em {name} {side}: −$10 numa conta de $1.000. Nem um centavo a mais",
+        hook = pick(cd, "sl", [f"❌ Stop em {name} {side}: −1% da conta. Nem um centavo a mais",
                                f"❌ {name} bateu o stop. Perda pequena e controlada: −1% da conta"])
         body = [f"O preço foi contra a entrada em {held(sig)}. Sem desculpa e sem apagar post: stop é stop.",
-                "Stop faz parte do jogo, e é por isso que arriscamos só 1%: o stop custa $10, nunca a conta.",
+                "Stop faz parte do jogo, e é por isso que arriscamos só 1%: o stop custa 1%, nunca a conta.",
                 "Quem respeita o stop está na próxima operação. Quem afasta o stop, fica sem conta."]
         kind = "loss"
     rec = record(cd)
@@ -316,25 +318,24 @@ def post_summary(rc, cd, live, send_photo, send_text, period):
     wins = sum(1 for x in rows if x["status"] in ("TP2", "BE"))
     losses = sum(1 for x in rows if x["status"] == "SL")
     p = summary_card(rows, title, when, period, t0)
-    end = ACCOUNT + total_r * ACCOUNT * RISK
     n = len(rows)
     if period == "day":
-        hook = (pick(cd, "day_win", [f"💰 Hoje o VIP pagou {usd(total_r)} ({pct(total_r * RISK * 100)}) numa conta de $1.000",
-                                     f"📈 {wins} de {n} no lucro hoje: $1.000 viraram ${br(end, 2)}",
+        hook = (pick(cd, "day_win", [f"💰 Hoje o VIP pagou {usd(total_r)} na conta",
+                                     f"📈 {wins} de {n} no lucro hoje: {usd(total_r)} na conta",
                                      f"🔥 Dia verde no VIP: nós seguimos TODOS os sinais e fechamos {usd(total_r)}"]) if total_r > 0 else
                 pick(cd, "day_loss", [f"📉 Dia vermelho: {usd(total_r)}. Os números completos, sem esconder nada",
-                                      f"❌ Hoje o mercado cobrou: {usd(total_r)} ({pct(total_r * RISK * 100)}). Veja por que isso não assusta"]))
+                                      f"❌ Hoje o mercado cobrou: {usd(total_r)} da conta. Veja por que isso não assusta"]))
     else:
-        hook = (pick(cd, "week_win", [f"🏆 Semana fechada: {usd(total_r)} ({pct(total_r * RISK * 100)}) seguindo TODOS os sinais",
-                                      f"💰 $1.000 viraram ${br(end, 2)} em uma semana de VIP",
+        hook = (pick(cd, "week_win", [f"🏆 Semana fechada: {usd(total_r)} na conta seguindo TODOS os sinais",
+                                      f"💰 {usd(total_r)} na conta em uma semana de VIP",
                                       f"📊 {n} operações, {wins} no lucro: a semana pagou {usd(total_r)}"]) if total_r > 0 else
                 pick(cd, "week_loss", [f"📉 Semana no vermelho: {usd(total_r)}. Sem filtro, como sempre",
-                                       f"❌ Semana difícil: {usd(total_r)} ({pct(total_r * RISK * 100)}). Os números e o que vem agora"]))
+                                       f"❌ Semana difícil: {usd(total_r)} da conta. Os números e o que vem agora"]))
     cap = [hook, ""]
     for x in rows:
         icon = {"TP2": "🎯", "BE": "⚖️", "SL": "❌"}[x["status"]]
         lab = {"TP2": "TP1 + TP2", "BE": "TP1 + zero", "SL": "stop"}[x["status"]]
-        cap.append(f"{icon} {S.pname(x['name'])} {S.side_word(x['side'])}: {lab}, {money(x['r'] * ACCOUNT * RISK)}")
+        cap.append(f"{icon} {S.pname(x['name'])} {S.side_word(x['side'])}: {lab}, {usd(x['r'])}")
     cap += ["", f"No lucro: {wins} · no stop: {losses}", ladder(total_r)]
     if total_r <= 0:
         cap += ["Com 1% de risco, um dia ruim custa pouco. Quem para agora perde a recuperação."]
@@ -356,9 +357,9 @@ def summary_card(rows, title, when, period, t0):
     fig.text(0.06, 0.94, title.upper(), fontsize=24, fontweight="bold", color=TEXT, va="top")
     fig.text(0.06, 0.885, when, fontsize=13, color=MUTED, va="top")
     total_r = sum(x["r"] for x in rows)
-    tot = total_r * ACCOUNT * RISK
-    fig.text(0.94, 0.94, money(tot), fontsize=26, fontweight="bold", color=GREEN if tot >= 0 else RED, va="top", ha="right")
-    fig.text(0.94, 0.885, f"{pct(total_r * RISK * 100)} da conta", fontsize=13, color=MUTED, va="top", ha="right")
+    tot = total_r * RISK * 100
+    fig.text(0.94, 0.94, pct(tot), fontsize=26, fontweight="bold", color=GREEN if tot >= 0 else RED, va="top", ha="right")
+    fig.text(0.94, 0.885, "da conta", fontsize=13, color=MUTED, va="top", ha="right")
     ax = fig.add_axes([0.06, 0.40, 0.88, 0.43], facecolor=PANEL)
     ax.grid(False)
     ax.set_xlim(0, 1)
@@ -374,7 +375,7 @@ def summary_card(rows, title, when, period, t0):
                 color=MUTED, fontsize=12, va="center")
         ax.text(0.22, i + 0.1, f"{S.pname(x['name'])} {S.side_word(x['side'])}", color=TEXT, fontsize=13, fontweight="bold", va="center")
         ax.text(0.60, i + 0.1, lab, color=col, fontsize=12, fontweight="bold", va="center")
-        ax.text(0.98, i + 0.1, money(x["r"] * ACCOUNT * RISK), color=col, fontsize=13, fontweight="bold", va="center", ha="right")
+        ax.text(0.98, i + 0.1, usd(x["r"]), color=col, fontsize=13, fontweight="bold", va="center", ha="right")
         if i < len(show) - 1:
             ax.axhline(i + 0.6, color=GRID, lw=0.8)
     if n > len(show):
@@ -382,19 +383,19 @@ def summary_card(rows, title, when, period, t0):
     # equity line: account after each closed trade
     ax2 = fig.add_axes([0.13, 0.13, 0.81, 0.22], facecolor=BG)
     ax2.grid(False)
-    eq, v = [ACCOUNT], ACCOUNT
+    eq, v = [0.0], 0.0                                   # account change in %, trade after trade
     for x in rows:
-        v += x["r"] * ACCOUNT * RISK
+        v += x["r"] * RISK * 100
         eq.append(v)
-    ax2.plot(range(len(eq)), eq, color=GREEN if eq[-1] >= ACCOUNT else RED, lw=2.4)
-    ax2.fill_between(range(len(eq)), ACCOUNT, eq, color=GREEN if eq[-1] >= ACCOUNT else RED, alpha=0.15)
-    ax2.axhline(ACCOUNT, color=GREYC, lw=0.8, ls=(0, (3, 3)))
+    ax2.plot(range(len(eq)), eq, color=GREEN if eq[-1] >= 0 else RED, lw=2.4)
+    ax2.fill_between(range(len(eq)), 0, eq, color=GREEN if eq[-1] >= 0 else RED, alpha=0.15)
+    ax2.axhline(0, color=GREYC, lw=0.8, ls=(0, (3, 3)))
     for s_ in ax2.spines.values():
         s_.set_visible(False)
     ax2.tick_params(colors=MUTED, labelsize=9)
     ax2.set_xticks([])
-    ax2.yaxis.set_major_formatter(plt.FuncFormatter(lambda y, _: f"${br(y, 0)}"))
-    ax2.text(0, 1.04, f"Conta de ${br(ACCOUNT, 0)} operação a operação", transform=ax2.transAxes, color=MUTED, fontsize=10)
+    ax2.yaxis.set_major_formatter(plt.FuncFormatter(lambda y, _: pct(y)))
+    ax2.text(0, 1.04, "Conta em %, operação a operação", transform=ax2.transAxes, color=MUTED, fontsize=10)
     wins = sum(1 for x in rows if x["r"] > 0)
     fig.text(0.06, 0.06, f"{len(rows)} operações · {wins} no lucro · {len(rows) - wins} no stop · risco 1% por sinal, metade no TP1 "
                          "com stop na entrada", fontsize=9.5, color=MUTED)
@@ -615,9 +616,9 @@ def post_plan(rc, cd, live, send_photo, send_text, basis):
 LESSONS = [   # hook → problem → agitate → solution → one call to action (Copywriting Secrets PAS + $100M Leads hook/retain/reward)
     "💀 Por que a maioria das contas quebra no primeiro mês (e como a sua não vai)\n\nO problema não é o sinal. É o tamanho da "
     "entrada. Quem arrisca 10% por operação quebra com 10 stops, e 10 stops seguidos acontecem com QUALQUER método.\n\nRegra do VIP: "
-    "1% por operação. Conta de $1.000 = $10 de risco. Nem 10 stops tiram você do jogo.\n\n👉 Antes do próximo sinal, anote: quanto é 1% da sua conta?",
+    "1% por operação. Nem 10 stops seguidos tiram você do jogo: a conta segue com ~90%.\n\n👉 Antes do próximo sinal, anote: quanto é 1% da sua conta?",
     "🧮 O cálculo de 30 segundos que separa trader de apostador\n\nLote = risco em $ ÷ (pips até o stop × valor do pip).\nEUR/USD: risco "
-    "$10, stop de 20 pips, 0,01 lote vale $0,10 por pip → 10 ÷ (20 × 0,10) = 0,05 lote.\nOuro: 0,01 lote = $1 a cada $1 de movimento.\n\n"
+    "1% de uma conta de $1.000 = $10, stop de 20 pips, 0,01 lote vale $0,10 por pip → 10 ÷ (20 × 0,10) = 0,05 lote.\nOuro: 0,01 lote = $1 a cada $1 de movimento.\n\n"
     "👉 Faça a conta do próximo sinal ANTES de entrar. Quem calcula, fica. Quem chuta, sai.",
     "🛡 O truque que transforma metade das operações em lucro garantido\n\nBateu o TP1? Feche metade e leve o stop para a entrada. A "
     "partir daí o mercado pode fazer o que quiser: o pior cenário é sair no zero com o lucro da primeira metade no bolso.\n\n👉 No próximo "
@@ -634,7 +635,7 @@ LESSONS = [   # hook → problem → agitate → solution → one call to action
     "📉 5 stops seguidos. E o método continua lucrando. Como?\n\nUm método com 60% de acerto tem, em 100 operações, sequências de 5 "
     "ou 6 stops. É matemática, não azar. Com 1% de risco, 6 stops custam 6% da conta, e a conta continua viva para a sequência de alvos seguinte.\n\n"
     "👉 A única forma de perder a recuperação é parar no meio. O próximo sinal chega aqui.",
-    "🚫 O hábito que transforma −$10 em −$300\n\n«Vou afastar o stop só um pouquinho…» Assim nasce a conta zerada. O stop é o ponto "
+    "🚫 O hábito que transforma −1% em −30%\n\n«Vou afastar o stop só um pouquinho…» Assim nasce a conta zerada. O stop é o ponto "
     "onde a ideia da operação morre. Afastar o stop não salva a operação: só aumenta o tamanho do enterro.\n\n"
     "👉 Bateu o stop? Aceite, respire e espere o próximo sinal. O VIP não para.",
     "🎰 Alavancagem 1:1000 não deixa você rico. Isso deixa\n\nAlavancagem só decide quanto de margem a corretora bloqueia. O seu "
@@ -646,9 +647,9 @@ LESSONS = [   # hook → problem → agitate → solution → one call to action
     "📓 O caderno que fez traders medianos virarem consistentes\n\nAnote cada entrada: ativo, lote, resultado e se seguiu o plano. "
     "Em 30 dias você descobre onde perde dinheiro, e quase sempre é em entrada fora do sinal ou stop afastado.\n\n"
     "👉 Comece hoje: a primeira linha do diário é o próximo sinal do VIP.",
-    "🤑 Quanto dá para ganhar por mês? A resposta honesta\n\nCom 1% de risco, um mês bom fica entre +3% e +8% da conta, e mês "
+    "🤑 Quanto dá para ganhar por mês? A resposta honesta\n\nNão existe número fixo, e mês "
     "negativo existe. Quem promete 100% ao mês está vendendo risco. O que multiplica dinheiro é tempo + juros compostos + conta maior.\n\n"
-    "👉 Veja na sexta o resultado da semana em $1.000, $5.000 e $10.000, e decida com qual conta você quer estar.",
+    "👉 Toda sexta o resultado da semana sai aqui em % da conta, com os stops. Julgue pelos números, não por promessas.",
 ]
 
 
