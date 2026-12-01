@@ -26,9 +26,11 @@ CHECK_EVERY = 8 * 60                                 # an open signal is re-chec
 KEEP_DAYS = 60                                       # closed results kept for the weekly and later summaries
 WINDOW_MIN = 90                                      # a scheduled post can still be caught up this long after its time
 
-BG, PANEL, GRID = "#0B0B0F", "#15151B", "#2A2A31"
-TEXT, MUTED = "#F5F5F7", "#A9A9B5"
-ORANGE, GREYC, GOLD, GREEN, RED = "#FF5A36", "#6E6E78", "#FFC440", "#30D158", "#FF453A"
+# the VIP channel's own card style (scrape.CLEAN, the relayed signal cards): navy, green/red candles, gold price tag
+BG, PANEL, GRID = S.CLEAN["bg"], "#16203A", S.CLEAN["grid"]
+TEXT, MUTED = S.CLEAN["text"], S.CLEAN["muted"]
+GOLD, GREEN, RED = S.CLEAN["gold"], S.CLEAN["buy"], S.CLEAN["sell"]
+ORANGE, GREYC = GOLD, "#5A6680"
 DIAS = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
 MESES = ["", "janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
          "novembro", "dezembro"]
@@ -113,16 +115,15 @@ def track(rc, cd, live, outcome, result_card, send_photo, send_text, hour):
             new = "BE"
         ok = False
         if new == "TP1":
-            j = send_text(rc, tp1_text(sig), live)
+            j = send_text(rc, tp1_text(sig, rc, cd), live)
             ok = bool(j.get("ok"))
         else:
             try:
-                p, cap = result_card(rc, sig, new, sig.get("basis", 0.0))
-                cap = cap + "\n\n" + money_line(sig, new)
-                j = send_photo(rc, p, cap, live, hour)
+                p, _ = result_card(rc, sig, new, sig.get("basis", 0.0))     # the channel's result card, our caption
+                j = send_photo(rc, p, final_text(sig, new, rc, cd), live, hour)
             except Exception as e:
                 print(f"  ! vip: result card failed for {sig['name']} ({e}): text instead")
-                j = send_text(rc, final_text(sig, new), live)
+                j = send_text(rc, final_text(sig, new, rc, cd), live)
             ok = bool(j.get("ok") or j.get("duplicate"))
         if ok and live:
             sig["vip_st"] = new
@@ -137,23 +138,91 @@ def track(rc, cd, live, outcome, result_card, send_photo, send_text, hour):
     cd["ledger"] = [x for x in ledger if now - x["ts"] < KEEP_DAYS * 86400]
 
 
+# ------------------------------------------------------------------ copy (Portuguese, conversion-first)
+# Rules (Arut 2026-12-01, from Copywriting Secrets, $100M Leads, Sell Like Crazy, Expert Secrets): the first line is a hook
+# that stops the scroll (a number, a result, curiosity) and every hook stands on a real number from the candles; then
+# problem → agitate → solution; proof in dollars on a $1,000 account and what the same signal makes on $5,000 and $10,000;
+# losses shown openly (trust sells); every post ends with ONE call to action that turns a reader into a trader.
+NOTE = "⚠️ Não é recomendação de investimento."
+
+
+def pick(cd, key, options):
+    """Rotate hook variants so the channel never repeats the same opening twice in a row."""
+    i = (cd.setdefault("vip_rot", {}).get(key, -1) + 1) % len(options)
+    cd["vip_rot"][key] = i
+    return options[i]
+
+
+def usd(r, acc=ACCOUNT):
+    return money(r * acc * RISK)
+
+
+def ladder(r):
+    return f"📊 Mesmo sinal, risco de 1%: $1.000 → {usd(r)} · $5.000 → {usd(r, 5000)} · $10.000 → {usd(r, 10000)}"
+
+
+def cta(rc, cd, kind):
+    own = rc.get("cta")                                  # channels.json "cta": a fixed call to action (e.g. a manager handle)
+    if own:
+        return f"👉 {own}"
+    opts = {"win": ["👉 Quem copiou, ganhou. Quem só leu, assistiu. No próximo sinal abra a ordem na hora: ativo → Nova ordem → Stop e TP.",
+                    "👉 O próximo sinal chega aqui. Notificações do canal LIGADAS 🔔 e FxPro aberta: entre em 1 minuto.",
+                    "👉 Ainda sem operar? Deposite hoje e esteja pronto para o próximo sinal. Ele não espera."],
+            "loss": ["👉 O próximo sinal chega aqui. Mesmo plano, mesma disciplina: 1% de risco e stop sempre.",
+                     "👉 Quem respeita o stop está vivo para o próximo TP. Notificações LIGADAS 🔔"],
+            "plan": ["👉 O sinal chega aqui na hora. Deixe a FxPro aberta e as notificações LIGADAS 🔔: você só copia.",
+                     "👉 Conta pronta antes da abertura de Londres = você pega o primeiro movimento do dia."],
+            "summary": ["👉 Amanhã às 08:30 sai o plano do dia. Esteja com a conta pronta: quem chega atrasado só vê o resultado.",
+                        "👉 Quer esse resultado na SUA conta? Deposite, ligue as notificações 🔔 e copie o próximo sinal."]}[kind]
+    return pick(cd, "cta_" + kind, opts)
+
+
+def held(sig):
+    h = (time.time() - sig["ts"]) / 3600
+    return f"{h * 60:.0f} min" if h < 1 else f"{h:.0f} h" if h < 48 else f"{h / 24:.0f} dias"
+
+
 def money_line(sig, status):
     r = r_multiple(sig, status)
-    return f"💰 Com risco de 1% (${ACCOUNT * RISK:.0f} numa conta de ${br(ACCOUNT, 0)}): {money(r * ACCOUNT * RISK)} ({pct(r * RISK * 100)} da conta)"
+    return f"💰 Conta de $1.000, risco de 1%: {usd(r)} ({pct(r * RISK * 100)})"
 
 
-def tp1_text(sig):
-    name = S.pname(sig["name"])
+def tp1_text(sig, rc=None, cd=None):
+    rc, cd = rc or {}, cd if cd is not None else {}
+    name, side = S.pname(sig["name"]), S.side_word(sig["side"])
     dec = market(sig["name"])[2] if sig["name"] != "XAUUSD" else 1
-    return "\n".join([f"✅ {name} {S.side_word(sig['side'])}: TP1 atingido ({fmt(sig['tp1'], dec)})", "",
-                      "Metade da posição fechada no lucro. Stop movido para a entrada: o restante segue sem risco até o TP2.", "",
-                      money_line(sig, "TP1")])
+    r = r_multiple(sig, "TP1")
+    hook = pick(cd, "tp1", [f"💸 {name} já pagou {usd(r)} e o resto roda SEM RISCO",
+                            f"✅ TP1 batido em {name} {side} em {held(sig)}: quem entrou já está no lucro",
+                            f"⏱ {held(sig)} de operação e {name} já bateu o TP1"])
+    return "\n".join([hook, "",
+                      f"TP1 {fmt(sig['tp1'], dec)} atingido. Metade fechada no lucro e stop movido para a entrada.",
+                      f"Agora o pior cenário é sair no zero. O melhor: TP2 em {fmt(sig['tp2'], dec)}.", "",
+                      ladder(r), "", cta(rc, cd, "win"), "", NOTE])
 
 
-def final_text(sig, status):
-    name = S.pname(sig["name"])
-    head = {"TP2": "🎯 TP2 atingido", "BE": "⚖️ TP1 + saída no zero", "SL": "❌ Stop atingido"}[status]
-    return f"{head}: {name} {S.side_word(sig['side'])}\n\n{money_line(sig, status)}"
+def final_text(sig, status, rc=None, cd=None):
+    rc, cd = rc or {}, cd if cd is not None else {}
+    name, side = S.pname(sig["name"]), S.side_word(sig["side"])
+    r = r_multiple(sig, status)
+    if status == "TP2":
+        hook = pick(cd, "tp2", [f"🎯 ALVO FINAL! {name} {side} pagou {usd(r)} numa conta de $1.000",
+                                f"🔥 {name}: TP1 + TP2 batidos. Operação completa no verde ({held(sig)})",
+                                f"💰 {usd(r)} com UM sinal: {name} foi até o alvo final"])
+        body = ["Isso não é sorte, é gestão: 1% de risco, metade no TP1, stop na entrada, metade no TP2."]
+        kind = "win"
+    elif status == "BE":
+        hook = pick(cd, "be", [f"⚖️ {name}: TP1 no bolso e saída no zero. Lucro garantido de {usd(r)}",
+                               f"🛡 O preço voltou em {name}, mas quem seguiu o plano saiu com {usd(r)}"])
+        body = ["O stop já estava na entrada: o mercado virou e a conta não perdeu nada. É assim que o VIP protege o seu dinheiro."]
+        kind = "win"
+    else:
+        hook = pick(cd, "sl", [f"❌ Stop em {name} {side}: −$10 numa conta de $1.000. Nem um centavo a mais",
+                               f"❌ {name} bateu o stop. Perda pequena e controlada: −1% da conta"])
+        body = ["Stop faz parte do jogo, e é por isso que arriscamos só 1%: o stop custa $10, nunca a conta.",
+                "Quem respeita o stop está na próxima operação. Quem afasta o stop, fica sem conta."]
+        kind = "loss"
+    return "\n".join([hook, ""] + body + ["", ladder(r), "", cta(rc, cd, kind), "", NOTE])
 
 
 # ------------------------------------------------------------------ scheduled posts
@@ -217,11 +286,14 @@ def post_summary(rc, cd, live, send_photo, send_text, period):
     if not rows:
         if period == "day" and not running:
             print("  · vip: no closed signal today and none running: no day summary"); return True
-        txt = [f"📊 {title} · {when}", "", "Nenhuma operação fechada " + ("hoje." if period == "day" else "nesta semana.")]
+        txt = [pick(cd, "none", ["⏳ Hoje o mercado não deu entrada limpa. E isso também é dinheiro: conta parada não perde.",
+                                 "🧘 Dia sem operação fechada. Disciplina é esperar o sinal certo, não inventar entrada."])
+               if period == "day" else f"📊 {title} · {when}: nenhuma operação fechada.", ""]
         if running:
-            txt += ["", "Em andamento:"] + [f"• {S.pname(s['name'])} {S.side_word(s['side'])} "
-                                            f"{'(TP1 já atingido, stop na entrada)' if s.get('vip_st') == 'TP1' else ''}".rstrip()
-                                            for s in running]
+            txt += ["Ainda em andamento:"] + [f"• {S.pname(s['name'])} {S.side_word(s['side'])}"
+                                              + (" (TP1 já no bolso, stop na entrada)" if s.get('vip_st') == 'TP1' else "")
+                                              for s in running] + [""]
+        txt += [cta(rc, cd, "summary")]
         ok = bool(send_text(rc, "\n".join(txt), live).get("ok"))
         if ok and live and period == "day":
             cd["vip_day_t"] = time.time()
@@ -230,18 +302,33 @@ def post_summary(rc, cd, live, send_photo, send_text, period):
     wins = sum(1 for x in rows if x["status"] in ("TP2", "BE"))
     losses = sum(1 for x in rows if x["status"] == "SL")
     p = summary_card(rows, title, when, period, t0)
-    cap = [f"📊 {title} · {when}", ""]
+    end = ACCOUNT + total_r * ACCOUNT * RISK
+    n = len(rows)
+    if period == "day":
+        hook = (pick(cd, "day_win", [f"💰 Hoje o VIP pagou {usd(total_r)} ({pct(total_r * RISK * 100)}) numa conta de $1.000",
+                                     f"📈 {wins} de {n} no lucro hoje: $1.000 viraram ${br(end, 2)}",
+                                     f"🔥 Dia verde: {usd(total_r)} seguindo TODOS os sinais"]) if total_r > 0 else
+                pick(cd, "day_loss", [f"📉 Dia vermelho: {usd(total_r)}. Os números completos, sem esconder nada",
+                                      f"❌ Hoje o mercado cobrou: {usd(total_r)} ({pct(total_r * RISK * 100)}). Veja por que isso não assusta"]))
+    else:
+        hook = (pick(cd, "week_win", [f"🏆 Semana fechada: {usd(total_r)} ({pct(total_r * RISK * 100)}) seguindo TODOS os sinais",
+                                      f"💰 $1.000 viraram ${br(end, 2)} em uma semana de VIP",
+                                      f"📊 {n} operações, {wins} no lucro: a semana pagou {usd(total_r)}"]) if total_r > 0 else
+                pick(cd, "week_loss", [f"📉 Semana no vermelho: {usd(total_r)}. Sem filtro, como sempre",
+                                       f"❌ Semana difícil: {usd(total_r)} ({pct(total_r * RISK * 100)}). Os números e o que vem agora"]))
+    cap = [hook, ""]
     for x in rows:
         icon = {"TP2": "🎯", "BE": "⚖️", "SL": "❌"}[x["status"]]
         lab = {"TP2": "TP1 + TP2", "BE": "TP1 + zero", "SL": "stop"}[x["status"]]
         cap.append(f"{icon} {S.pname(x['name'])} {S.side_word(x['side'])}: {lab}, {money(x['r'] * ACCOUNT * RISK)}")
-    cap += ["", f"Operações fechadas: {len(rows)} · no lucro: {wins} · no stop: {losses}",
-            f"💰 Total: {money(total_r * ACCOUNT * RISK)} ({pct(total_r * RISK * 100)} da conta)"]
+    cap += ["", f"No lucro: {wins} · no stop: {losses}", ladder(total_r)]
+    if total_r <= 0:
+        cap += ["Com 1% de risco, um dia ruim custa pouco. Quem para agora perde a recuperação."]
     if running:
-        cap += ["", "Em andamento: " + ", ".join(f"{S.pname(s['name'])} {S.side_word(s['side'])}" for s in running)]
-    cap += ["", f"Conta: entrando em todos os sinais com risco de 1% (${ACCOUNT * RISK:.0f} em ${br(ACCOUNT, 0)}), metade no TP1 "
-                "com stop na entrada, metade no TP2.",
-            "⚠️ Resultados passados não garantem resultados futuros."]
+        cap += ["", "⏳ Em andamento: " + ", ".join(f"{S.pname(s['name'])} {S.side_word(s['side'])}" for s in running)]
+    cap += ["", cta(rc, cd, "summary"), "",
+            "Conta: todos os sinais, 1% de risco, metade no TP1 com stop na entrada, metade no TP2.",
+            "⚠️ Resultado passado não garante resultado futuro."]
     ok = bool(send_photo(rc, p, "\n".join(cap), live, now.hour).get("ok"))
     if ok and live and period == "day":
         cd["vip_day_t"] = time.time()
@@ -284,8 +371,8 @@ def summary_card(rows, title, when, period, t0):
     for x in rows:
         v += x["r"] * ACCOUNT * RISK
         eq.append(v)
-    ax2.plot(range(len(eq)), eq, color=ORANGE, lw=2.4)
-    ax2.fill_between(range(len(eq)), ACCOUNT, eq, color=ORANGE, alpha=0.15)
+    ax2.plot(range(len(eq)), eq, color=GREEN if eq[-1] >= ACCOUNT else RED, lw=2.4)
+    ax2.fill_between(range(len(eq)), ACCOUNT, eq, color=GREEN if eq[-1] >= ACCOUNT else RED, alpha=0.15)
     ax2.axhline(ACCOUNT, color=GREYC, lw=0.8, ls=(0, (3, 3)))
     for s_ in ax2.spines.values():
         s_.set_visible(False)
@@ -378,14 +465,14 @@ def plan_chart(df, m, basis_note):
     view = df.iloc[-110:]
     off = len(df) - len(view)
     fig = plt.figure(figsize=(8, 8), dpi=150, facecolor=BG)
-    fig.text(0.05, 0.955, "OURO · XAU/USD · 4H", fontsize=22, fontweight="bold", color=TEXT, va="top")
+    fig.text(0.05, 0.955, "OURO", fontsize=30, fontweight="bold", color=TEXT, va="top")
     now = datetime.now(TZ)
-    fig.text(0.05, 0.905, f"Plano do dia · {now.day} de {MESES[now.month]}", fontsize=12.5, color=MUTED, va="top")
-    fig.text(0.95, 0.955, fmt(m["px"], 2), fontsize=22, fontweight="bold", color=ORANGE, va="top", ha="right")
+    fig.text(0.05, 0.89, f"Gráfico 4H  ·  Plano do dia  ·  {now:%d}/{now:%m}", fontsize=12.5, color=MUTED, va="top")
+    fig.text(0.95, 0.955, fmt(m["px"], 2), fontsize=26, fontweight="bold", color=GOLD, va="top", ha="right")
     tr = {"up": ("Tendência de alta (acima das EMA 20 e 50)", GREEN), "down": ("Tendência de baixa (abaixo das EMA 20 e 50)", RED),
           "flat": ("Lateral (entre as EMA 20 e 50)", GOLD)}[m["trend"]]
-    fig.text(0.95, 0.905, tr[0], fontsize=11, color=tr[1], va="top", ha="right")
-    ax = fig.add_axes([0.05, 0.36, 0.90, 0.52], facecolor=PANEL)
+    fig.text(0.95, 0.89, tr[0], fontsize=11, color=tr[1], va="top", ha="right")
+    ax = fig.add_axes([0.05, 0.36, 0.90, 0.48], facecolor=BG)
     ax.grid(False)
     n = len(view)
     lo_ = min(view["Low"].min(), m["s2"], m["sup"][0])
@@ -419,7 +506,7 @@ def plan_chart(df, m, basis_note):
     ax.plot(xs, df["Close"].ewm(span=50).mean().values[off:], color="#5AAAE6", lw=1.1)
     # candles: orange up, grey down
     for i, (o, h, l, c) in enumerate(zip(view["Open"], view["High"], view["Low"], view["Close"])):
-        col = ORANGE if c >= o else GREYC
+        col = GREEN if c >= o else RED
         ax.plot([i, i], [l, h], color=col, lw=0.8)
         ax.add_patch(mp.Rectangle((i - 0.32, min(o, c)), 0.64, max(abs(c - o), (hi_ - lo_) * 0.0008), color=col, lw=0))
     # time cycle
@@ -483,53 +570,70 @@ def post_plan(rc, cd, live, send_photo, send_text, basis):
     p = plan_chart(df, m, f"${basis:.0f}")
     main_up = m["trend"] != "down"
     now = datetime.now(TZ)
-    cap = [f"☀️ Plano do dia · {DIAS[now.weekday()]}, {now.day} de {MESES[now.month]}", "",
-           f"🥇 Ouro {fmt(m['px'], 2)} · " + {"up": "tendência de alta no 4H", "down": "tendência de baixa no 4H",
-                                              "flat": "lateral no 4H"}[m["trend"]], "",
-           f"🔴 Resistência: {fmt(m['res'][0], 2)}–{fmt(m['res'][1], 2)}",
-           f"🟢 Suporte: {fmt(m['sup'][0], 2)}–{fmt(m['sup'][1], 2)}", ""]
-    up = f"acima de {fmt(m['res'][1], 2)} → alvo {fmt(m['r2'], 2)}; cancela abaixo de {fmt(m['sup'][0], 2)}"
-    dn = f"abaixo de {fmt(m['sup'][0], 2)} → alvo {fmt(m['s2'], 2)}; cancela acima de {fmt(m['res'][1], 2)}"
-    cap += [f"📈 Principal: {up if main_up else dn}", f"📉 Alternativo: {dn if main_up else up}", ""]
     ev = calendar_today()
-    if ev:
-        cap.append("🗓 Notícias de alto impacto hoje (BRT):")
-        cap += [f"• {t:%H:%M} {c} · {title}" for t, c, title in ev]
-        cap += ["Perto desses horários o preço pode saltar e passar do stop: cuidado com entradas novas.", ""]
+    up = f"fechar 4H acima de {fmt(m['res'][1], 2)} → alvo {fmt(m['r2'], 2)} · cancela abaixo de {fmt(m['sup'][0], 2)}"
+    dn = f"fechar 4H abaixo de {fmt(m['sup'][0], 2)} → alvo {fmt(m['s2'], 2)} · cancela acima de {fmt(m['res'][1], 2)}"
+    room = min(m["res"][0] - m["px"], m["px"] - m["sup"][1])
+    usd_ev = [e for e in ev if e[1] == "USD"]
+    if usd_ev:                                           # dollar news moves gold; other currencies' news does not count here
+        t, c, title = usd_ev[0]
+        hook = f"🚨 Hoje às {t:%H:%M} sai {title} nos EUA: é a hora em que o ouro costuma disparar"
     else:
-        cap += ["🗓 Sem notícias de alto impacto hoje.", ""]
-    cap.append("⚠️ Análise, não é recomendação de investimento. Os sinais chegam aqui assim que saem.")
+        hook = pick(cd, "plan", [f"⚡ Ouro a ${max(room, 0):.0f} de uma zona-chave: o dia decide em {fmt(m['res'][0], 0)} ou {fmt(m['sup'][1], 0)}",
+                                 f"🎯 Os 2 níveis do ouro que decidem o seu dia: {fmt(m['res'][0], 0)} e {fmt(m['sup'][1], 0)}",
+                                 "☀️ O mapa do ouro para hoje: onde comprar, onde vender e onde o plano morre"])
+    cap = [hook, "",
+           f"🥇 Ouro {fmt(m['px'], 2)} · " + {"up": "tendência de alta no 4H", "down": "tendência de baixa no 4H",
+                                              "flat": "lateral no 4H"}[m["trend"]],
+           f"🔴 Zona de venda: {fmt(m['res'][0], 2)}–{fmt(m['res'][1], 2)}",
+           f"🟢 Zona de compra: {fmt(m['sup'][0], 2)}–{fmt(m['sup'][1], 2)}", "",
+           f"📈 Principal: {up if main_up else dn}", f"📉 Alternativo: {dn if main_up else up}", ""]
+    if ev:
+        cap.append("🗓 Notícias fortes hoje (BRT):")
+        cap += [f"• {t:%H:%M} {c} · {title}" for t, c, title in ev]
+        cap += ["Nada de entrada nova 15 min antes: o spread abre e o preço pula o stop.", ""]
+    cap += [cta(rc, cd, "plan"), "", "⚠️ Análise, não é recomendação de investimento."]
     return bool(send_photo(rc, p, "\n".join(cap), live, now.hour).get("ok"))
 
 
 # ------------------------------------------------------------------ lessons (Tue, Thu)
-LESSONS = [
-    "📚 Risco de 1% por operação\n\nCom $1.000 na conta, você arrisca no máximo $10 em cada sinal. Assim, nem 10 stops "
-    "seguidos tiram você do jogo: a conta cai cerca de 10%, não 100%. Quem arrisca 10% por operação quebra na primeira sequência ruim.",
-    "📚 Como calcular o lote\n\nLote = valor em risco ÷ (distância até o stop em pips × valor do pip).\nExemplo EUR/USD: risco "
-    "$10, stop de 20 pips, pip de 0,01 lote = $0,10 → 10 ÷ (20 × 0,10) = 5 micro lotes = 0,05 lote.\nNo ouro, 1 lote padrão = 100 onças: "
-    "cada $1 de movimento vale $100.",
-    "📚 Por que mover o stop para a entrada no TP1\n\nNo TP1 você fecha metade e coloca o stop no preço de entrada. A partir "
-    "daí a operação não pode mais dar prejuízo: o pior caso é sair no zero com o lucro da primeira metade já no bolso.",
-    "📚 Entrada a mercado x ordem limitada\n\n«AGORA» = entre no preço atual. «LIMITE» = coloque uma ordem pendente no preço "
-    "da entrada. Se o preço não chegar lá em 24 horas, cancele: a operação não aconteceu.",
-    "📚 Como abrir um sinal na FxPro (celular)\n\n1. Abra o ativo e toque em Nova ordem.\n2. Escolha Compra ou Venda (ou "
-    "ordem pendente, se for LIMITE).\n3. Coloque o volume calculado para 1% de risco.\n4. Preencha o Stop Loss e o Take Profit 1 "
-    "antes de confirmar. Nunca entre sem stop.",
-    "📚 Spread e horário\n\nNa abertura da semana e perto de notícias fortes o spread aumenta. Uma entrada colada no stop "
-    "pode ser executada pior. Prefira os horários de Londres e Nova York (5h–13h BRT) e evite entrar 15 minutos antes de notícia de alto impacto.",
-    "📚 Sequência de stops é normal\n\nMesmo um método com 60% de acerto tem, ao longo de 100 operações, sequências de 5 a 6 "
-    "stops seguidos. Por isso o risco fixo de 1%: a matemática só funciona se você estiver na operação seguinte.",
-    "📚 Não mexa no stop contra você\n\nAfastar o stop «para dar espaço» transforma uma perda pequena em uma grande. O stop "
-    "é onde a ideia da operação deixa de valer. Se bateu, aceite e espere o próximo sinal.",
-    "📚 Alavancagem não é lucro\n\nAlavancagem só muda quanto margem a corretora bloqueia. O seu risco real é o lote × a "
-    "distância até o stop. Calcule pelo stop, nunca pela alavancagem máxima.",
-    "📚 Juros overnight (swap)\n\nOperação aberta depois das 18h BRT paga ou recebe swap. Na quarta o swap é triplo. Em "
-    "operações curtas isso pesa pouco, mas em ouro mantido por dias pode comer parte do lucro.",
-    "📚 Diário de trades\n\nAnote cada entrada: ativo, lote, resultado e se seguiu o plano. Em um mês você vê onde perde "
-    "dinheiro: quase sempre é em entradas fora do sinal ou stops movidos.",
-    "📚 Quanto ganhar por mês é realista\n\nCom 1% de risco, um mês bom fica entre +3% e +8% da conta, e meses negativos "
-    "acontecem. Quem promete 100% ao mês está vendendo risco. Juros compostos fazem o trabalho com o tempo.",
+LESSONS = [   # hook → problem → agitate → solution → one call to action (Copywriting Secrets PAS + $100M Leads hook/retain/reward)
+    "💀 Por que a maioria das contas quebra no primeiro mês (e como a sua não vai)\n\nO problema não é o sinal. É o tamanho da "
+    "entrada. Quem arrisca 10% por operação quebra com 10 stops, e 10 stops seguidos acontecem com QUALQUER método.\n\nRegra do VIP: "
+    "1% por operação. Conta de $1.000 = $10 de risco. Nem 10 stops tiram você do jogo.\n\n👉 Antes do próximo sinal, anote: quanto é 1% da sua conta?",
+    "🧮 O cálculo de 30 segundos que separa trader de apostador\n\nLote = risco em $ ÷ (pips até o stop × valor do pip).\nEUR/USD: risco "
+    "$10, stop de 20 pips, 0,01 lote vale $0,10 por pip → 10 ÷ (20 × 0,10) = 0,05 lote.\nOuro: 0,01 lote = $1 a cada $1 de movimento.\n\n"
+    "👉 Faça a conta do próximo sinal ANTES de entrar. Quem calcula, fica. Quem chuta, sai.",
+    "🛡 O truque que transforma metade das operações em lucro garantido\n\nBateu o TP1? Feche metade e leve o stop para a entrada. A "
+    "partir daí o mercado pode fazer o que quiser: o pior cenário é sair no zero com o lucro da primeira metade no bolso.\n\n👉 No próximo "
+    "TP1, faça isso em 10 segundos: Modificar posição → Stop = preço de entrada.",
+    "⏰ AGORA ou LIMITE? O erro que faz você entrar no preço errado\n\n«AGORA» = entre no preço atual. «LIMITE» = ordem pendente no "
+    "preço de entrada. Correr atrás do preço depois que ele já andou destrói a relação risco/retorno.\n\nSe a ordem limitada não executar "
+    "em 24 horas, cancele: a operação não existiu.\n\n👉 Próximo sinal LIMITE: coloque a ordem pendente e esqueça a tela.",
+    "📱 Como abrir um sinal na FxPro em 60 segundos\n\n1. Abra o ativo e toque em Nova ordem.\n2. Compra ou Venda (ou ordem pendente, "
+    "se for LIMITE).\n3. Volume para 1% de risco.\n4. Stop Loss e Take Profit ANTES de confirmar.\n\nNunca entre sem stop. Nunca.\n\n"
+    "👉 Deixe a FxPro logada agora. Quando o sinal chegar, são 60 segundos.",
+    "🕐 O horário em que o dinheiro de verdade entra no mercado\n\nEntre 5h e 13h (BRT) Londres e Nova York estão abertas: spread "
+    "baixo, movimento limpo. Fora disso, e 15 minutos antes de notícia forte, o spread abre e o preço pula o seu stop.\n\n"
+    "👉 Programe o seu dia: notificações do canal LIGADAS 🔔 das 5h às 13h.",
+    "📉 5 stops seguidos. E o método continua lucrando. Como?\n\nUm método com 60% de acerto tem, em 100 operações, sequências de 5 "
+    "ou 6 stops. É matemática, não azar. Com 1% de risco, 6 stops custam 6% da conta, e a conta continua viva para a sequência de alvos seguinte.\n\n"
+    "👉 A única forma de perder a recuperação é parar no meio. O próximo sinal chega aqui.",
+    "🚫 O hábito que transforma −$10 em −$300\n\n«Vou afastar o stop só um pouquinho…» Assim nasce a conta zerada. O stop é o ponto "
+    "onde a ideia da operação morre. Afastar o stop não salva a operação: só aumenta o tamanho do enterro.\n\n"
+    "👉 Bateu o stop? Aceite, respire e espere o próximo sinal. O VIP não para.",
+    "🎰 Alavancagem 1:1000 não deixa você rico. Isso deixa\n\nAlavancagem só decide quanto de margem a corretora bloqueia. O seu "
+    "risco real é lote × distância até o stop. Quem calcula pela alavancagem máxima aposta. Quem calcula pelo stop, opera.\n\n"
+    "👉 Regra de ouro: calcule SEMPRE pelo stop. 1% de risco, nada mais.",
+    "💸 A taxa invisível que come o seu lucro na quarta-feira\n\nOperação aberta depois das 18h (BRT) paga ou recebe swap. Na quarta "
+    "o swap é TRIPLO. Em operação curta pesa pouco; no ouro segurado por dias, come parte do lucro.\n\n"
+    "👉 Sinais do VIP são feitos para fechar rápido: siga TP1 e TP2 e o swap quase não existe.",
+    "📓 O caderno que fez traders medianos virarem consistentes\n\nAnote cada entrada: ativo, lote, resultado e se seguiu o plano. "
+    "Em 30 dias você descobre onde perde dinheiro, e quase sempre é em entrada fora do sinal ou stop afastado.\n\n"
+    "👉 Comece hoje: a primeira linha do diário é o próximo sinal do VIP.",
+    "🤑 Quanto dá para ganhar por mês? A resposta honesta\n\nCom 1% de risco, um mês bom fica entre +3% e +8% da conta, e mês "
+    "negativo existe. Quem promete 100% ao mês está vendendo risco. O que multiplica dinheiro é tempo + juros compostos + conta maior.\n\n"
+    "👉 Veja na sexta o resultado da semana em $1.000, $5.000 e $10.000, e decida com qual conta você quer estar.",
 ]
 
 
