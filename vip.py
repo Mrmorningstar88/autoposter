@@ -182,6 +182,18 @@ def held(sig):
     return f"{h * 60:.0f} min" if h < 1 else f"{h:.0f} h" if h < 48 else f"{h / 24:.0f} dias"
 
 
+def record(cd):
+    """Open track record (Cialdini: authority and social proof from evidence, not claims): every closed signal since day one."""
+    rows = [x for x in cd.get("ledger", []) if x.get("closed")]
+    if not rows:
+        return ""
+    w = sum(1 for x in rows if x["r"] > 0)
+    tot = sum(x["r"] for x in rows)
+    since = datetime.fromtimestamp(cd.get("vip_since", rows[0]["ts"]), TZ)
+    return (f"📒 Histórico aberto desde {since:%d/%m}: {len(rows)} operações, {w} no lucro ({w / len(rows) * 100:.0f}%), "
+            f"total {usd(tot)} em $1.000. Todas aqui no canal, inclusive os stops.")
+
+
 def money_line(sig, status):
     r = r_multiple(sig, status)
     return f"💰 Conta de $1.000, risco de 1%: {usd(r)} ({pct(r * RISK * 100)})"
@@ -219,10 +231,12 @@ def final_text(sig, status, rc=None, cd=None):
     else:
         hook = pick(cd, "sl", [f"❌ Stop em {name} {side}: −$10 numa conta de $1.000. Nem um centavo a mais",
                                f"❌ {name} bateu o stop. Perda pequena e controlada: −1% da conta"])
-        body = ["Stop faz parte do jogo, e é por isso que arriscamos só 1%: o stop custa $10, nunca a conta.",
+        body = [f"O preço foi contra a entrada em {held(sig)}. Sem desculpa e sem apagar post: stop é stop.",
+                "Stop faz parte do jogo, e é por isso que arriscamos só 1%: o stop custa $10, nunca a conta.",
                 "Quem respeita o stop está na próxima operação. Quem afasta o stop, fica sem conta."]
         kind = "loss"
-    return "\n".join([hook, ""] + body + ["", ladder(r), "", cta(rc, cd, kind), "", NOTE])
+    rec = record(cd)
+    return "\n".join([hook, ""] + body + ["", ladder(r)] + ([rec] if rec else []) + ["", cta(rc, cd, kind), "", NOTE])
 
 
 # ------------------------------------------------------------------ scheduled posts
@@ -307,7 +321,7 @@ def post_summary(rc, cd, live, send_photo, send_text, period):
     if period == "day":
         hook = (pick(cd, "day_win", [f"💰 Hoje o VIP pagou {usd(total_r)} ({pct(total_r * RISK * 100)}) numa conta de $1.000",
                                      f"📈 {wins} de {n} no lucro hoje: $1.000 viraram ${br(end, 2)}",
-                                     f"🔥 Dia verde: {usd(total_r)} seguindo TODOS os sinais"]) if total_r > 0 else
+                                     f"🔥 Dia verde no VIP: nós seguimos TODOS os sinais e fechamos {usd(total_r)}"]) if total_r > 0 else
                 pick(cd, "day_loss", [f"📉 Dia vermelho: {usd(total_r)}. Os números completos, sem esconder nada",
                                       f"❌ Hoje o mercado cobrou: {usd(total_r)} ({pct(total_r * RISK * 100)}). Veja por que isso não assusta"]))
     else:
@@ -326,8 +340,9 @@ def post_summary(rc, cd, live, send_photo, send_text, period):
         cap += ["Com 1% de risco, um dia ruim custa pouco. Quem para agora perde a recuperação."]
     if running:
         cap += ["", "⏳ Em andamento: " + ", ".join(f"{S.pname(s['name'])} {S.side_word(s['side'])}" for s in running)]
-    cap += ["", cta(rc, cd, "summary"), "",
-            "Conta: todos os sinais, 1% de risco, metade no TP1 com stop na entrada, metade no TP2.",
+    rec = record(cd)
+    cap += ([rec] if rec and period == "week" else []) + ["", cta(rc, cd, "summary"), "",
+            "Como nós contamos: entramos em TODOS os sinais, 1% de risco, metade no TP1 com stop na entrada, metade no TP2.",
             "⚠️ Resultado passado não garante resultado futuro."]
     ok = bool(send_photo(rc, p, "\n".join(cap), live, now.hour).get("ok"))
     if ok and live and period == "day":
