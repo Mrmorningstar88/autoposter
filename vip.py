@@ -404,6 +404,8 @@ def summary_card(rows, title, when, period, t0):
 
 
 def save(fig, name):
+    if S.BRAND:                                          # channel signature (channels.json "brand"), as on the signal cards
+        fig.text(0.94, 0.015, S.BRAND, fontsize=12, color=GOLD, fontweight="bold", ha="right", va="bottom")
     os.makedirs(S.CHART_DIR, exist_ok=True)
     p = os.path.join(S.CHART_DIR, name)
     fig.savefig(p, dpi=150, facecolor=BG)

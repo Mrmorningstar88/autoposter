@@ -1446,6 +1446,8 @@ def use_branding(ch):
         BRAND, HANDLE = "", ""
     else:
         BRAND, HANDLE = ch.get("brand") or BRAND, ch["chat"] if str(ch["chat"]).startswith("@") else HANDLE
+        if "handle" in ch:                              # "handle": "" = name on the cards, no @handle under it
+            HANDLE = ch["handle"]
     LANG = ch.get("lang") or "en"
 
 

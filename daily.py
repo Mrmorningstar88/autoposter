@@ -1797,7 +1797,7 @@ def relay_update_text(text):
 
 
 def send_text(ch, text, live):
-    text = utf16_cut(visible(text), 4096)
+    text = utf16_cut(visible(text + (f"\n\n{ch['footer']}" if ch.get("footer") else "")), 4096)
     if not live:
         print(f"  [dry-run] text → {ch['chat']}\n{text if SHOW else '(text hidden in public logs)'}\n"); return {"ok": True, "result": {"message_id": 0}}
     j = tg_formatted(ch, "sendMessage", lambda fmt: ({"chat_id": ch["chat"], "text": h, "parse_mode": "HTML"}
